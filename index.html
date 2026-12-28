@@ -346,7 +346,7 @@ body{background:#f0f4f8;color:#1B3A6B;font-family:-apple-system,BlinkMacSystemFo
 .btn-tool-add:hover{border-color:#F47920;color:#F47920;}
 .tools-view{margin-top:0.2rem;}
 /* TOAST */
-.toast{position:fixed;bottom:1.3rem;left:50%;transform:translateX(-50%) translateY(20px);background:#1B3A6B;border:2px solid #F47920;border-radius:8px;padding:0.65rem 1.1rem;font-size:0.82rem;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,0.2);z-index:300;opacity:0;transition:all 0.3s;pointer-events:none;max-width:300px;text-align:center;}
+.toast{position:fixed;bottom:1.3rem;left:50%;transform:translateX(-50%) translateY(20px);background:#1B3A6B;border:2px solid #F47920;border-radius:8px;padding:0.65rem 1.1rem;font-size:0.82rem;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,0.2);z-index:300;opacity:0;transition:all 0.3s;pointer-events:none;max-width:320px;text-align:center;white-space:pre-line;line-height:1.5;}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0);}
 .toast.err{border-color:var(--danger);}
 .toast.ok{border-color:var(--teal);}
@@ -3078,11 +3078,53 @@ function hodFileProjectCopy(pc){
     images:images
   }).catch(function(){});
 }
-function callWorker(data){return fetch(WU,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){if(!r.ok)throw new Error('Server error '+r.status);return r.json();});}
+// Plain-language label for a failure, so the engineer knows who can fix it and
+// what to do next. Matching is on keywords plus the HTTP status, because the
+// exact wording Google sends back changes from time to time.
+function classifyError(raw,status){
+  var t=String(raw||'').toLowerCase();
+  if(status===413||/payload size|too large|exceeds the limit|request entity|size exceeds/.test(t))
+    return 'Fixable by you: the audio is too large. Remove the uploaded audio file or record shorter clips, then Convert again.';
+  if(status===429||/resource[ _-]{0,3}(has been )?exhausted|quota|rate limit|too many requests/.test(t))
+    return 'Gemini needs to be checked: usage limit reached. Please report this to office.';
+  if(status===503||status===502||/overload|unavailable|try again later|backend error|deadline exceeded|timeout/.test(t))
+    return 'Google error: their AI is busy right now. Please try again after 15 minutes.';
+  if(/mime|unsupported|not supported|could not decode|cannot decode|unable to process|invalid audio|bad audio|format/.test(t))
+    return 'Your phone is causing the error (recording format). Try on a laptop if you have one.';
+  if(/failed(:| to )/.test(t))
+    return 'Fixable by office coder: please send this screenshot to office.';
+  return 'Error noted. Investigation underway.';
+}
+function callWorker(data){
+  return fetch(WU,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+    .then(function(r){
+      if(r.ok)return r.json();
+      // The Worker already sends the real reason in the body. Read it, add the
+      // plain-language label, and keep the raw text so a screenshot is useful.
+      return r.text().then(function(body){
+        var raw='';
+        try{ var j=JSON.parse(body); if(j&&j.error)raw=String(j.error); }catch(e){}
+        if(!raw)raw='Server error '+r.status;
+        var err=new Error(classifyError(raw,r.status)+'\n('+raw.slice(0,160)+')');
+        err.rawError=raw;err.status=r.status;
+        throw err;
+      },function(){
+        // Body could not be read at all: fall back to today's behaviour.
+        var err=new Error(classifyError('',r.status)+'\n(Server error '+r.status+')');
+        err.status=r.status;
+        throw err;
+      });
+    },function(netErr){
+      // fetch itself failed, so the request never reached the server.
+      var err=new Error('Internet problem: the request did not reach the server. Check your connection and try again.');
+      err.rawError=(netErr&&netErr.message)?netErr.message:'network error';
+      throw err;
+    });
+}
 function b64ToBlob(b64,mime){var bin=atob(b64);var bytes=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);return new Blob([bytes],{type:mime||'image/jpeg'});}
 function showLoader(msg){document.getElementById('loader-msg').textContent=msg||'Processing...';document.getElementById('loader').classList.add('on');}
 function hideLoader(){document.getElementById('loader').classList.remove('on');}
-function toast(msg,type){var e=document.getElementById('toast');e.textContent=msg;e.className='toast on '+(type||'');clearTimeout(e._t);e._t=setTimeout(function(){e.className='toast';},5000);}
+function toast(msg,type){var e=document.getElementById('toast');e.textContent=msg;e.className='toast on '+(type||'');clearTimeout(e._t);e._t=setTimeout(function(){e.className='toast';},type==='err'?14000:5000);}
 
 </script>
 </body>
